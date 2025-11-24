@@ -1,0 +1,10 @@
+<RCC>
+    <qresource prefix="/">
+        <file>icon_new.png</file>
+        <file>icon_open.png</file>
+        <file>icon_save.png</file>
+        <file>icon_exit.png</file>
+        <file>icon_chart.png</file>
+        <file>icon_report.png</file>
+    </qresource>
+</RCC>

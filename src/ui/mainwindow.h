@@ -1,0 +1,101 @@
+#pragma once
+
+#include "histogramview.h"
+#include "journal.h"
+
+#include <QMainWindow>
+#include <QScopedPointer>
+#include <QString>
+#include <QStringList>
+#include <QTableView>
+#include <QStandardItemModel>
+#include <QVector>
+#include <QLabel>
+#include <QComboBox>
+#include <QSpinBox>
+#include <QTabWidget>
+
+class QCloseEvent;
+
+class MainWindow : public QMainWindow
+{
+    Q_OBJECT
+
+public:
+    explicit MainWindow(QWidget *parent = nullptr);
+    ~MainWindow() override = default;
+
+protected:
+    void closeEvent(QCloseEvent *event) override;
+
+private slots:
+    void createNew();
+    void openFile();
+    void saveFile();
+    void saveFileAs();
+    void saveReportAs();
+    void saveChartAs();
+    void addStudent();
+    void removeStudent();
+    void insertStudent();
+    void sortStudents();
+    void calculateStats();
+    void buildHistogram();
+    void onItemChanged(QStandardItem *item);
+    void onHeaderClicked(int section);
+    void onRowsMoved(const QModelIndex &, int, int, const QModelIndex &, int);
+    void addGroupToStream();
+    void clearStream();
+    void resizeSectionToContents(int section);
+    void saveStreamAs();
+    void openStream();
+    void applyFilter();
+    void clearFilter();
+    void updateFilterIndicator();
+
+private:
+    void setupUi();
+    void setupMenus();
+    bool maybeSave();
+    void refreshModel();
+    void setModified(bool modified);
+    void updateWindowTitle();
+    void sortDataByColumn(int column, Qt::SortOrder order);
+    void showStatusTemp(const QString &text);
+
+    QString chooseOpenFile();
+    QString chooseSaveFile(const QString &filter, const QString &defaultSuffix);
+    QString chooseOpenStreamFile();
+    QString chooseSaveStreamFile();
+    QVector<GroupJournal> streamGroups() const;
+    QString streamSummary() const;
+    bool ensureNameValid(const QString &text, const QString &context, QModelIndex focusIdx = QModelIndex());
+    void updateStatsPanel();
+    QString promptTextWithValidator(const QString &title, const QString &label, const QString &def, QValidator *validator, bool &ok);
+    void refreshStreamTable();
+    void saveAll();
+
+    GroupJournal m_journal;
+    QString m_currentFile;
+    bool m_modified = false;
+    bool m_updatingModel = false;
+    Qt::SortOrder m_lastSortOrder = Qt::AscendingOrder;
+    int m_lastSortColumn = 0;
+    bool m_sortEnabled = false;
+    QVector<GroupJournal> m_streamExtra;
+    QStringList m_streamRejected;
+
+    QTableView *m_table = nullptr;
+    QStandardItemModel *m_model = nullptr;
+    HistogramView *m_histogram = nullptr;
+    QLabel *m_filterIndicator = nullptr;
+    QComboBox *m_filterMode = nullptr;
+    QComboBox *m_filterSubject = nullptr;
+    QSpinBox *m_filterMark = nullptr;
+    QTabWidget *m_tabs = nullptr;
+    QTableView *m_streamTable = nullptr;
+    QStandardItemModel *m_streamModel = nullptr;
+
+    QAction *m_actSave = nullptr;
+    QAction *m_actClearFilter = nullptr;
+};
