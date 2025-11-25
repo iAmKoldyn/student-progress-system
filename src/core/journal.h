@@ -11,6 +11,7 @@ struct Subject
 
 struct Student
 {
+    QString id;
     QString surname;
     QVector<int> marks; // 0 означает отсутствующую оценку
 };
@@ -52,6 +53,7 @@ public:
     double averageAll() const;
 
 private:
+    QString generateId() const;
     QString m_groupName;
     QVector<Subject> m_subjects;
     QVector<Student> m_students;

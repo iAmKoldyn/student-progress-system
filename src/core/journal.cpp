@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <Qt>
 #include <QRegularExpression>
+#include <QUuid>
 
 void GroupJournal::clear()
 {
@@ -32,6 +33,10 @@ bool GroupJournal::setStudents(const QVector<Student> &students)
     m_students = students;
     invalidateSavedOrder();
     ensureMarksSize();
+    for (auto &st : m_students) {
+        if (st.id.isEmpty())
+            st.id = generateId();
+    }
     return true;
 }
 
@@ -44,6 +49,7 @@ bool GroupJournal::addStudentSorted(const QString &surname)
     Student st;
     st.surname = surname;
     st.marks = QVector<int>(m_subjects.size(), 0);
+    st.id = generateId();
 
     auto it = std::lower_bound(m_students.begin(), m_students.end(), surname,
                                [](const Student &s, const QString &v) { return s.surname.localeAwareCompare(v) < 0; });
@@ -74,6 +80,7 @@ bool GroupJournal::insertStudent(int row, const QString &surname)
         return false;
     st.surname = surname.trimmed();
     st.marks = QVector<int>(m_subjects.size(), 0);
+    st.id = generateId();
     m_students.insert(row, st);
     invalidateSavedOrder();
     return true;
@@ -123,6 +130,11 @@ void GroupJournal::ensureMarksSize()
     for (auto &st : m_students) {
         st.marks.resize(m_subjects.size());
     }
+}
+
+QString GroupJournal::generateId() const
+{
+    return QUuid::createUuid().toString(QUuid::WithoutBraces);
 }
 
 bool GroupJournal::setMark(int studentRow, int subjectCol, int mark)

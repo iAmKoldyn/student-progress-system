@@ -47,6 +47,8 @@
 #include <QComboBox>
 #include <QSpinBox>
 #include <QSignalBlocker>
+#include <QMouseEvent>
+#include <QDateTime>
 
 namespace
 {
@@ -56,6 +58,7 @@ struct ScopedFlag
     ~ScopedFlag() { flag = false; }
     bool &flag;
 };
+
 
 class ScoreDelegate : public QStyledItemDelegate
 {
@@ -114,6 +117,46 @@ public:
 };
 } // namespace
 
+TableView::TableView(QWidget *parent) : QTableView(parent) {}
+
+void TableView::mousePressEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton) {
+        const QModelIndex idx = indexAt(event->pos());
+        // не выделяем строку ни при каком одиночном клике
+        QTableView::mousePressEvent(event);
+        if (selectionModel())
+            selectionModel()->clearSelection();
+        return;
+    }
+    QTableView::mousePressEvent(event);
+}
+
+void TableView::mouseDoubleClickEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton) {
+        const QModelIndex idx = indexAt(event->pos());
+        if (idx.isValid() && idx.column() == 0 && selectionModel()) {
+            auto oldBehavior = selectionBehavior();
+            setSelectionBehavior(QAbstractItemView::SelectRows);
+            selectionModel()->clearSelection();
+            selectionModel()->select(idx, QItemSelectionModel::Select | QItemSelectionModel::Rows | QItemSelectionModel::Clear);
+            setCurrentIndex(idx);
+            setSelectionBehavior(oldBehavior);
+        }
+        event->accept();
+        return;
+    }
+    QTableView::mouseDoubleClickEvent(event);
+}
+
+void TableView::keyPressEvent(QKeyEvent *event)
+{
+    QTableView::keyPressEvent(event);
+    if (selectionModel())
+        selectionModel()->clearSelection();
+}
+
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
 {
@@ -136,16 +179,22 @@ void MainWindow::setupUi()
     tableLayout->addWidget(m_tabs);
 
     // Основная таблица группы
-    m_table = new QTableView(m_tabs);
+    m_table = new TableView(m_tabs);
     m_model = new QStandardItemModel(this);
     m_table->setModel(m_model);
-    m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_table->setSelectionBehavior(QAbstractItemView::SelectItems);
     m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_table->setDragDropMode(QAbstractItemView::NoDragDrop);
     m_table->setDefaultDropAction(Qt::IgnoreAction);
     m_table->setDragDropOverwriteMode(false);
     m_table->setDropIndicatorShown(false);
     m_table->horizontalHeader()->setSectionsMovable(true);
+    {
+        QPalette pal = m_table->palette();
+        pal.setColor(QPalette::Highlight, QColor("#7CFF7C"));
+        pal.setColor(QPalette::HighlightedText, Qt::black);
+        m_table->setPalette(pal);
+    }
     connect(m_table->horizontalHeader(), &QHeaderView::sectionMoved, this, [this]() {
         if (m_table)
             m_headerState = m_table->horizontalHeader()->saveState();
@@ -161,6 +210,19 @@ void MainWindow::setupUi()
     connect(m_table->horizontalHeader(), &QHeaderView::sectionClicked, this, &MainWindow::onHeaderClicked);
     connect(m_table->horizontalHeader(), &QHeaderView::sectionDoubleClicked, this, &MainWindow::resizeSectionToContents);
     connect(m_model, &QStandardItemModel::rowsMoved, this, &MainWindow::onRowsMoved);
+    connect(m_table, &QTableView::doubleClicked, this, [this](const QModelIndex &idx) {
+        if (!idx.isValid() || idx.column() != 0)
+            return;
+        m_table->selectionModel()->select(idx, QItemSelectionModel::Select | QItemSelectionModel::Rows | QItemSelectionModel::Clear);
+        m_table->setCurrentIndex(idx);
+    });
+    connect(static_cast<TableView *>(m_table), &TableView::tripleClickedRow, this, [this](int row) {
+        if (!m_model || row < 0 || row >= m_model->rowCount())
+            return;
+        QModelIndex idx = m_model->index(row, 0);
+        m_table->selectionModel()->select(idx, QItemSelectionModel::Select | QItemSelectionModel::Rows | QItemSelectionModel::Clear);
+        m_table->setCurrentIndex(idx);
+    });
     m_tabs->addTab(m_table, tr("Группа"));
 
     // Таблица потока (просмотр, read-only)
@@ -173,9 +235,17 @@ void MainWindow::setupUi()
     m_streamTable->horizontalHeader()->setStretchLastSection(true);
     m_streamTable->verticalHeader()->setDefaultSectionSize(24);
     m_streamTable->setWordWrap(true);
+    {
+        QPalette pal = m_streamTable->palette();
+        pal.setColor(QPalette::Highlight, QColor("#7CFF7C"));
+        pal.setColor(QPalette::HighlightedText, Qt::black);
+        m_streamTable->setPalette(pal);
+    }
     m_tabs->addTab(m_streamTable, tr("Поток"));
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this](int) { updateStatsPanel(); });
 
     m_histogram = new HistogramView(splitter);
+    m_histogram->hide(); // показываем только после явной команды построить график
 
     QWidget *rightPanel = new QWidget(splitter);
     QVBoxLayout *rightLayout = new QVBoxLayout(rightPanel);
@@ -269,20 +339,24 @@ void MainWindow::setupMenus()
     addText(editMenu, tr("Удалить студента"), QKeySequence::Delete, &MainWindow::removeStudent);
 
     auto *resultMenu = menuBar()->addMenu(tr("Результаты"));
-    addText(resultMenu, tr("Рассчитать средние"), QKeySequence(Qt::CTRL | Qt::Key_R), &MainWindow::calculateStats);
+    addText(resultMenu, tr("Рассчитать средние (группа)"), QKeySequence(Qt::CTRL | Qt::Key_R), &MainWindow::calculateGroupStats);
+    addText(resultMenu, tr("Рассчитать средние (поток)"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R), &MainWindow::calculateStreamStats);
     addIcon(resultMenu, iconChart, tr("Построить гистограмму"), QKeySequence(Qt::CTRL | Qt::Key_G), &MainWindow::buildHistogram);
+    resultMenu->addAction(tr("Скрыть гистограмму"), this, [this]() {
+        if (m_histogram)
+            m_histogram->hide();
+    });
     resultMenu->addSeparator();
-    resultMenu->addAction(iconReport, tr("Сохранить отчёт как…"), this, &MainWindow::saveReportAs);
+    resultMenu->addAction(iconReport, tr("Сохранить отчёт по группе"), this, &MainWindow::saveReportAs);
+    resultMenu->addAction(tr("Сохранить отчёт по потоку…"), this, &MainWindow::saveStreamReportAs);
     resultMenu->addAction(iconChart, tr("Сохранить график как…"), this, &MainWindow::saveChartAs);
     resultMenu->addSeparator();
     resultMenu->addAction(tr("Добавить группу в поток…"), this, &MainWindow::addGroupToStream);
+    resultMenu->addAction(tr("Собрать поток из файлов…"), this, &MainWindow::buildStreamFromFiles);
     resultMenu->addAction(tr("Открыть поток…"), this, &MainWindow::openStream);
     resultMenu->addAction(tr("Сохранить поток как…"), this, &MainWindow::saveStreamAs);
     resultMenu->addAction(tr("Сохранить всё (группа+поток)…"), this, &MainWindow::saveAll);
     resultMenu->addAction(tr("Очистить поток"), this, &MainWindow::clearStream);
-    resultMenu->addSeparator();
-    resultMenu->addAction(tr("Применить фильтр (фамилия/оценка)"), this, &MainWindow::applyFilter);
-    m_actClearFilter = resultMenu->addAction(tr("Сбросить фильтр"), this, &MainWindow::clearFilter);
 }
 
 void MainWindow::refreshModel()
@@ -296,13 +370,13 @@ void MainWindow::refreshModel()
     m_updatingModel = true;
     m_model->clear();
 
-    const int cols = m_journal.subjectCount() + 2; // № + Студент + предметы
+    const int cols = m_journal.subjectCount() + 2; // ID + Студент + предметы
     const int rows = m_journal.studentCount();
     m_model->setColumnCount(cols);
     m_model->setRowCount(rows);
 
     QStringList headers;
-    headers << tr("№");
+    headers << (m_journal.groupName().isEmpty() ? tr("ID") : m_journal.groupName());
     headers << tr("Студент");
     for (int i = 0; i < m_journal.subjectCount(); ++i) {
         headers << QStringLiteral("%1. %2").arg(i + 1).arg(m_journal.subjects().at(i).name);
@@ -311,7 +385,7 @@ void MainWindow::refreshModel()
 
     for (int row = 0; row < rows; ++row) {
         const auto &st = m_journal.students().at(row);
-        auto *itemIdx = new QStandardItem(QString::number(row + 1));
+        auto *itemIdx = new QStandardItem(st.id);
         itemIdx->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
         m_model->setItem(row, 0, itemIdx);
 
@@ -331,9 +405,11 @@ void MainWindow::refreshModel()
     // делегаты для оценок
     for (int c = 2; c < cols; ++c)
         m_table->setItemDelegateForColumn(c, new ScoreDelegate(m_table));
-    // фиксированный столбец №
+    // фиксированный столбец ID
     m_table->setColumnWidth(0, 40);
     m_table->setColumnHidden(0, false);
+    // делегат для фамилии
+    m_table->setItemDelegateForColumn(1, new NameDelegate(m_table));
 
     if (!hadHeaderState)
         m_table->resizeColumnsToContents();
@@ -376,6 +452,12 @@ QString MainWindow::promptTextWithValidator(const QString &title, const QString 
     return line.text();
 }
 
+QString MainWindow::promptSurnameCyrillic(const QString &title, const QString &label, const QString &def, bool &ok)
+{
+    QRegularExpressionValidator validator(QRegularExpression(QStringLiteral("^[А-Яа-яЁё\\s\\-\\.']{1,64}$")));
+    return promptTextWithValidator(title, label, def, &validator, ok);
+}
+
 void MainWindow::refreshStreamTable()
 {
     if (!m_streamTable || !m_streamModel)
@@ -390,10 +472,10 @@ void MainWindow::refreshStreamTable()
     if (m_tabs)
         m_tabs->setTabEnabled(1, true);
     m_streamModel->clear();
-    int cols = m_journal.subjectCount() + 3; // №, Группа, Фамилия + предметы
+    int cols = m_journal.subjectCount() + 3; // ID, Группа, Фамилия + предметы
     m_streamModel->setColumnCount(cols);
     QStringList headers;
-    headers << tr("№") << tr("Группа") << tr("Студент");
+    headers << tr("ID") << tr("Группа") << tr("Студент");
     for (int i = 0; i < m_journal.subjectCount(); ++i)
         headers << QStringLiteral("%1. %2").arg(i + 1).arg(m_journal.subjects().at(i).name);
     m_streamModel->setHorizontalHeaderLabels(headers);
@@ -426,12 +508,18 @@ void MainWindow::createNew()
     GroupJournal journal;
 
     bool ok = false;
-    auto *groupNameValidator = new QRegularExpressionValidator(QRegularExpression(QStringLiteral("^[\\p{L}\\d\\s\\-\\.']{1,64}$")), this);
-    const QString groupName = promptTextWithValidator(tr("Новый журнал"), tr("Название группы:"), QString(), groupNameValidator, ok);
-    if (!ok)
-        return;
-    if (!ensureTextValid(groupName, QRegularExpression(QStringLiteral("^[\\p{L}\\d\\s\\-\\.']{1,64}$")), tr("Название группы")))
-        return;
+    // хотя бы одна буква, допускаем цифры/пробел/-.'
+    // хотя бы одна буква, допускаем цифры/пробел/-.'
+    auto *groupNameValidator = new QRegularExpressionValidator(QRegularExpression(QStringLiteral("^(?=.*\\p{L})[\\p{L}\\d\\s\\-\\.']{1,64}$")), this);
+    QString groupName;
+    while (true) {
+        groupName = promptTextWithValidator(tr("Новый журнал"), tr("Название группы:"), QString(), groupNameValidator, ok);
+        if (!ok)
+            return;
+        if (ensureTextValid(groupName, QRegularExpression(QStringLiteral("^(?=.*\\p{L})[\\p{L}\\d\\s\\-\\.']{1,64}$")), tr("Название группы")))
+            break;
+        QMessageBox::warning(this, tr("Ошибка ввода"), tr("Введите название группы (буквы/цифры, до 64 символов)."));
+    }
     journal.setGroupName(groupName.trimmed());
 
     int subjectsCount = QInputDialog::getInt(this, tr("Новый журнал"),
@@ -443,15 +531,19 @@ void MainWindow::createNew()
     QVector<Subject> subjects;
     subjects.reserve(subjectsCount);
     for (int i = 0; i < subjectsCount; ++i) {
-        const QString subject = promptTextWithValidator(tr("Предмет"),
-                                                        tr("Название предмета %1:").arg(i + 1),
-                                                        QString(), groupNameValidator, ok);
-        if (!ok)
-            return;
-    if (!ensureTextValid(subject, QRegularExpression(QStringLiteral("^[\\p{L}\\d\\s\\-\\.']{1,64}$")), tr("Название предмета")))
-        return;
-    subjects.append({subject.trimmed()});
-}
+        QString subject;
+        while (true) {
+            subject = promptTextWithValidator(tr("Предмет"),
+                                              tr("Название предмета %1:").arg(i + 1),
+                                              QString(), groupNameValidator, ok);
+            if (!ok)
+                return;
+            if (ensureTextValid(subject, QRegularExpression(QStringLiteral("^(?=.*\\p{L})[\\p{L}\\d\\s\\-\\.']{1,64}$")), tr("Название предмета")))
+                break;
+            QMessageBox::warning(this, tr("Ошибка ввода"), tr("Название предмета должно содержать буквы/цифры, до 64 символов."));
+        }
+        subjects.append({subject.trimmed()});
+    }
     journal.setSubjects(subjects);
 
     int studentsCount = QInputDialog::getInt(this, tr("Новый журнал"),
@@ -461,14 +553,19 @@ void MainWindow::createNew()
         return;
 
     for (int i = 0; i < studentsCount; ++i) {
-        QString surname = promptTextWithValidator(tr("Студент"),
-                                                  tr("Фамилия студента %1:").arg(i + 1),
-                                                  QString(), groupNameValidator, ok);
-        if (!ok)
-            return;
+        QString surname;
+        while (true) {
+            surname = promptSurnameCyrillic(tr("Студент"),
+                                            tr("Фамилия студента %1:").arg(i + 1),
+                                            QString(), ok);
+            if (!ok)
+                return;
+            surname = normalizeSurname(surname);
+            if (ensureNameValid(surname, tr("Фамилия")))
+                break;
+            QMessageBox::warning(this, tr("Ошибка ввода"), tr("Фамилия должна быть на русском языке (до 64 символов)."));
+        }
         surname = surname.trimmed();
-        if (!ensureNameValid(surname, tr("Фамилия")))
-            return;
         journal.addStudentSorted(surname);
     }
 
@@ -579,6 +676,10 @@ void MainWindow::saveFileAs()
 
 void MainWindow::saveReportAs()
 {
+    if (m_journal.subjectCount() == 0) {
+        QMessageBox::warning(this, tr("Отчёт"), tr("Нет загруженной группы для отчёта."));
+        return;
+    }
     const QString file = chooseSaveFile(tr("Текстовый отчёт (*.txt)"), QStringLiteral("txt"));
     if (file.isEmpty())
         return;
@@ -588,6 +689,24 @@ void MainWindow::saveReportAs()
         return;
     }
     statusBar()->showMessage(tr("Отчёт сохранён: %1").arg(file), 3000);
+}
+
+void MainWindow::saveStreamReportAs()
+{
+    auto groups = streamGroups();
+    if (groups.size() < 2) {
+        QMessageBox::warning(this, tr("Отчёт по потоку"), tr("Нет дополнительных групп в потоке."));
+        return;
+    }
+    const QString file = chooseSaveFile(tr("Отчёт по потоку (*.txt)"), QStringLiteral("txt"));
+    if (file.isEmpty())
+        return;
+    QString err;
+    if (!Storage::saveStreamReportTxt(groups, m_streamRejected, file, err)) {
+        QMessageBox::warning(this, tr("Ошибка отчёта"), err);
+        return;
+    }
+    statusBar()->showMessage(tr("Отчёт по потоку сохранён: %1").arg(file), 3000);
 }
 
 void MainWindow::saveChartAs()
@@ -713,13 +832,16 @@ void MainWindow::addStudent()
         return;
     }
     bool ok = false;
-    const QString surname = QInputDialog::getText(this, tr("Добавить студента"),
-                                                  tr("Фамилия:"), QLineEdit::Normal,
-                                                  QString(), &ok);
-    if (!ok)
-        return;
-    if (!ensureNameValid(surname, tr("Фамилия")))
-        return;
+    QString surname;
+    while (true) {
+        surname = promptSurnameCyrillic(tr("Добавить студента"), tr("Фамилия:"), QString(), ok);
+        if (!ok)
+            return;
+        surname = normalizeSurname(surname);
+        if (ensureNameValid(surname, tr("Фамилия")))
+            break;
+        QMessageBox::warning(this, tr("Ошибка ввода"), tr("Фамилия должна быть на русском языке (до 64 символов)."));
+    }
     if (!m_journal.addStudentSorted(surname.trimmed())) {
         QMessageBox::warning(this, tr("Лимит"), tr("Достигнуто максимальное число студентов."));
         return;
@@ -738,13 +860,16 @@ void MainWindow::insertStudent()
         return;
     }
     bool ok = false;
-    QString surname = QInputDialog::getText(this, tr("Вставить студента"),
-                                            tr("Фамилия:"), QLineEdit::Normal,
-                                            QString(), &ok);
-    if (!ok)
-        return;
-    if (!ensureNameValid(surname, tr("Фамилия")))
-        return;
+    QString surname;
+    while (true) {
+        surname = promptSurnameCyrillic(tr("Вставить студента"), tr("Фамилия:"), QString(), ok);
+        if (!ok)
+            return;
+        surname = normalizeSurname(surname);
+        if (ensureNameValid(surname, tr("Фамилия")))
+            break;
+        QMessageBox::warning(this, tr("Ошибка ввода"), tr("Фамилия должна быть на русском языке (до 64 символов)."));
+    }
     // вставка в позицию с сохранением текущего порядка (если сортировка выкл)
     int row = m_table->currentIndex().isValid() ? m_table->currentIndex().row() : m_journal.studentCount();
     if (m_sortEnabled) {
@@ -775,8 +900,11 @@ void MainWindow::removeStudent()
     if (rows.isEmpty())
         return;
     QStringList names;
-    for (const auto &idx : rows)
-        names << m_model->item(idx.row(), 0)->text();
+    for (const auto &idx : rows) {
+        const QString id = m_model->item(idx.row(), 0)->text();
+        const QString surname = m_model->item(idx.row(), 1) ? m_model->item(idx.row(), 1)->text() : QString();
+        names << tr("%1 (%2)").arg(surname, id);
+    }
     QString question;
     if (rows.size() == 1)
         question = tr("Удалить студента %1?").arg(names.first());
@@ -803,7 +931,7 @@ void MainWindow::sortStudents()
     setModified(true);
 }
 
-void MainWindow::calculateStats()
+void MainWindow::calculateGroupStats()
 {
     if (m_journal.subjectCount() == 0 || m_journal.studentCount() == 0) {
         QMessageBox::information(this, tr("Рассчёт"), tr("Нет данных для расчёта."));
@@ -817,19 +945,26 @@ void MainWindow::calculateStats()
                      .arg(m_journal.averageBySubject(i), 0, 'f', 2);
     }
     lines << tr("Средний балл по всем экзаменам: %1").arg(m_journal.averageAll(), 0, 'f', 2);
+    QMessageBox::information(this, tr("Результаты (группа)"), lines.join("\n"));
+}
+
+void MainWindow::calculateStreamStats()
+{
     auto stream = streamGroups();
-    if (stream.size() > 1) {
-        lines << "";
-        lines << tr("Поток (%1 групп):").arg(stream.size());
-        for (int i = 0; i < m_journal.subjectCount(); ++i) {
-            lines << QStringLiteral("  %1: %2")
-                         .arg(m_journal.subjects().at(i).name)
-                         .arg(Statistics::averageBySubjectStream(stream, i), 0, 'f', 2);
-        }
-        lines << tr("Средний балл по всем экзаменам (поток): %1")
-                    .arg(Statistics::averageAllStream(stream), 0, 'f', 2);
+    if (stream.size() < 2) {
+        QMessageBox::information(this, tr("Рассчёт"), tr("Нет потока: добавьте группы."));
+        return;
     }
-    QMessageBox::information(this, tr("Результаты"), lines.join("\n"));
+    QStringList lines;
+    lines << tr("Поток (%1 групп):").arg(stream.size());
+    for (int i = 0; i < stream.first().subjectCount(); ++i) {
+        lines << QStringLiteral("  %1: %2")
+                     .arg(stream.first().subjects().at(i).name)
+                     .arg(Statistics::averageBySubjectStream(stream, i), 0, 'f', 2);
+    }
+    lines << tr("Средний балл по всем экзаменам (поток): %1")
+                .arg(Statistics::averageAllStream(stream), 0, 'f', 2);
+    QMessageBox::information(this, tr("Результаты (поток)"), lines.join("\n"));
 }
 
 void MainWindow::buildHistogram()
@@ -838,47 +973,61 @@ void MainWindow::buildHistogram()
         return;
     QStringList cats;
     QList<double> vals;
-    QList<double> percent;
+    QList<double> avgStream;
+    QList<QList<double>> dist(4);
+    QList<double> passGroup;
+    QList<double> passStream;
+
+    auto stream = streamGroups();
+    bool hasStream = stream.size() > 1;
+
     for (int i = 0; i < m_journal.subjectCount(); ++i) {
         cats << m_journal.subjects().at(i).name;
+        // средний балл группы
         vals << m_journal.averageBySubject(i);
-        int pass = 0, total = 0;
+
+        // распределение оценок и доля сдавших по группе
+        int cnt2 = 0, cnt3 = 0, cnt4 = 0, cnt5 = 0, total = 0;
         for (const auto &st : m_journal.students()) {
             int mark = st.marks.value(i, 0);
             if (mark > 0) {
                 ++total;
-                if (mark >= 3)
-                    ++pass;
+                if (mark == 2) ++cnt2;
+                else if (mark == 3) ++cnt3;
+                else if (mark == 4) ++cnt4;
+                else if (mark == 5) ++cnt5;
             }
         }
-        percent << (total == 0 ? 0.0 : (100.0 * pass / total));
-    }
-    QList<QPair<QString, QList<double>>> series;
-    series.append({tr("Группа"), vals});
-    series.append({tr("Успеваемость %"), percent});
-    auto stream = streamGroups();
-    if (stream.size() > 1) {
-        QList<double> streamVals;
-        QList<double> streamPercent;
-        for (int i = 0; i < m_journal.subjectCount(); ++i) {
-            streamVals << Statistics::averageBySubjectStream(stream, i);
-            int pass = 0, total = 0;
+        double denom = total == 0 ? 1.0 : static_cast<double>(total);
+        dist[0] << (100.0 * cnt2 / denom);
+        dist[1] << (100.0 * cnt3 / denom);
+        dist[2] << (100.0 * cnt4 / denom);
+        dist[3] << (100.0 * cnt5 / denom);
+        passGroup << (total == 0 ? 0.0 : (100.0 * (total - cnt2) / denom));
+
+        if (hasStream) {
+            avgStream << Statistics::averageBySubjectStream(stream, i);
+            int sCnt2 = 0, sCnt3 = 0, sCnt4 = 0, sCnt5 = 0, sTotal = 0;
             for (const auto &g : stream) {
                 for (const auto &st : g.students()) {
                     int mark = st.marks.value(i, 0);
                     if (mark > 0) {
-                        ++total;
-                        if (mark >= 3)
-                            ++pass;
+                        ++sTotal;
+                        if (mark == 2) ++sCnt2;
+                        else if (mark == 3) ++sCnt3;
+                        else if (mark == 4) ++sCnt4;
+                        else if (mark == 5) ++sCnt5;
                     }
                 }
             }
-            streamPercent << (total == 0 ? 0.0 : (100.0 * pass / total));
+            double sDenom = sTotal == 0 ? 1.0 : static_cast<double>(sTotal);
+            passStream << (sTotal == 0 ? 0.0 : (100.0 * (sTotal - sCnt2) / sDenom));
         }
-        series.append({tr("Поток"), streamVals});
-        series.append({tr("Поток успеваемость %"), streamPercent});
     }
-    m_histogram->showMultipleSets(tr("Результаты по предметам"), cats, series, 100.0, tr("Значение / %"));
+
+    m_histogram->showAdvanced(tr("Результаты по предметам"), cats, vals, hasStream ? avgStream : QList<double>(),
+                              dist, passGroup, hasStream ? passStream : QList<double>());
+    m_histogram->show();
 }
 
 void MainWindow::onItemChanged(QStandardItem *item)
@@ -908,13 +1057,18 @@ void MainWindow::onItemChanged(QStandardItem *item)
     }
 
     if (col == 1) {
-        const QString surname = item->text().trimmed();
+        QString surname = normalizeSurname(item->text());
         if (!ensureNameValid(surname, tr("Фамилия"), item->index())) {
             m_updatingModel = true;
             if (row < m_journal.students().size())
                 item->setText(m_journal.students().at(row).surname);
             m_updatingModel = false;
             return;
+        }
+        if (item->text() != surname) {
+            m_updatingModel = true;
+            item->setText(surname);
+            m_updatingModel = false;
         }
         m_journal.setSurname(row, surname);
     } else {
@@ -958,9 +1112,20 @@ void MainWindow::onItemChanged(QStandardItem *item)
 
 void MainWindow::onHeaderClicked(int section)
 {
-    // не сортируем/не фильтруем по столбцу №
-    if (section == 0)
+    QAbstractItemView::SelectionMode oldMode = QAbstractItemView::ExtendedSelection;
+    if (m_table) {
+        oldMode = m_table->selectionMode();
+        m_table->setSelectionMode(QAbstractItemView::NoSelection);
+        m_table->clearSelection();
+        if (m_table->selectionModel())
+            m_table->selectionModel()->clearCurrentIndex();
+    }
+    // не сортируем/не фильтруем по столбцу ID
+    if (section == 0) {
+        if (m_table)
+            m_table->setSelectionMode(oldMode);
         return;
+    }
     // цикл: по умолчанию -> возрастание -> убывание -> по умолчанию
     if (!m_sortEnabled || m_lastSortColumn != section) {
         // переход из "по умолчанию" в возрастание
@@ -983,6 +1148,8 @@ void MainWindow::onHeaderClicked(int section)
     m_journal.restoreOrder();
     refreshModel();
     m_table->horizontalHeader()->setSortIndicatorShown(false);
+    if (m_table)
+        m_table->setSelectionMode(oldMode);
 }
 
 void MainWindow::sortDataByColumn(int column, Qt::SortOrder order)
@@ -1087,6 +1254,15 @@ bool MainWindow::ensureTextValid(const QString &text, const QRegularExpression &
     return false;
 }
 
+QString MainWindow::normalizeSurname(const QString &text) const
+{
+    QString res = text.trimmed();
+    if (res.isEmpty())
+        return res;
+    res[0] = res[0].toUpper();
+    return res;
+}
+
 void MainWindow::addGroupToStream()
 {
     if (m_modified) {
@@ -1098,31 +1274,119 @@ void MainWindow::addGroupToStream()
     const QString file = chooseOpenFile();
     if (file.isEmpty())
         return;
+
     GroupJournal g;
     QString err;
     if (!Storage::loadJournal(g, file, err)) {
         QMessageBox::warning(this, tr("Ошибка"), err);
         return;
     }
-    const bool compatible = (g.subjectCount() == m_journal.subjectCount());
-    bool namesMatch = true;
-    if (compatible) {
-        for (int i = 0; i < g.subjectCount(); ++i) {
-            if (g.subjects().at(i).name != m_journal.subjects().at(i).name) {
-                namesMatch = false;
+
+    // если нет базовой группы — устанавливаем эту и обнуляем поток
+    if (m_journal.subjectCount() == 0) {
+        m_journal = g;
+        m_currentFile = file;
+        m_streamExtra.clear();
+        m_streamRejected.clear();
+        setModified(false);
+        refreshModel();
+        updateWindowTitle();
+        showStatusTemp(tr("Установлена базовая группа %1. Теперь можно добавлять другие группы в поток.").arg(QFileInfo(file).fileName()));
+        return;
+    }
+
+    const auto &base = m_journal;
+    bool okSubs = (g.subjectCount() == base.subjectCount());
+    if (okSubs) {
+        for (int j = 0; j < g.subjectCount(); ++j) {
+            if (g.subjects().at(j).name != base.subjects().at(j).name) {
+                okSubs = false;
                 break;
             }
         }
     }
-    if (!compatible || !namesMatch) {
+    if (!okSubs) {
         m_streamRejected << QFileInfo(file).fileName();
         QMessageBox::warning(this, tr("Несовместимо"),
-                             tr("Группа из файла %1 не добавлена: предметы не совпадают с текущей группой.").arg(file));
+                             tr("Группа %1 не добавлена: предметы не совпадают с базовой группой.").arg(QFileInfo(file).fileName()));
         return;
     }
+
     m_streamExtra.append(g);
-    showStatusTemp(tr("Группа добавлена в поток. Всего: %1").arg(m_streamExtra.size() + 1));
+    refreshStreamTable();
+    updateStatsPanel();
     updateWindowTitle();
+    showStatusTemp(tr("Группа добавлена в поток. Всего групп в потоке: %1").arg(m_streamExtra.size() + 1));
+}
+
+void MainWindow::buildStreamFromFiles()
+{
+    if (!maybeSave())
+        return;
+
+    const QStringList files = QFileDialog::getOpenFileNames(this,
+                                                            tr("Выбор файлов групп"),
+                                                            QString(),
+                                                            tr("Журнал (*.bin);;Все файлы (*.*)"));
+    if (files.isEmpty())
+        return;
+
+    QVector<GroupJournal> accepted;
+    QStringList rejected;
+    QString err;
+
+    // если текущая группа уже загружена, используем её как базу для потока
+    if (m_journal.subjectCount() > 0)
+        accepted.append(m_journal);
+
+    for (const QString &path : files) {
+        GroupJournal g;
+        if (!Storage::loadJournal(g, path, err)) {
+            rejected << QFileInfo(path).fileName();
+            continue;
+        }
+
+        if (accepted.isEmpty()) {
+            accepted.append(g);
+            continue;
+        }
+
+        const auto &base = accepted.first();
+        bool okSubs = (g.subjectCount() == base.subjectCount());
+        if (okSubs) {
+            for (int j = 0; j < g.subjectCount(); ++j) {
+                if (g.subjects().at(j).name != base.subjects().at(j).name) {
+                    okSubs = false;
+                    break;
+                }
+            }
+        }
+        if (okSubs) {
+            accepted.append(g);
+        } else {
+            rejected << QFileInfo(path).fileName();
+        }
+    }
+
+    if (accepted.isEmpty()) {
+        QMessageBox::warning(this, tr("Поток"), tr("Не удалось загрузить ни одной совместимой группы."));
+        return;
+    }
+
+    m_journal = accepted.first();
+    m_currentFile.clear();
+    m_streamExtra = accepted.mid(1);
+    m_streamRejected = rejected;
+    setModified(false);
+    refreshModel();
+    updateWindowTitle();
+    refreshStreamTable();
+    updateStatsPanel();
+
+    QString summary = tr("Поток собран: %1 групп").arg(accepted.size());
+    if (!rejected.isEmpty())
+        summary += tr(", отклонено: %1").arg(rejected.join(", "));
+    showStatusTemp(summary);
 }
 
 void MainWindow::clearStream()
@@ -1133,6 +1397,8 @@ void MainWindow::clearStream()
         return;
     m_streamExtra.clear();
     m_streamRejected.clear();
+    refreshStreamTable();
+    updateStatsPanel();
     showStatusTemp(tr("Поток очищен (остаётся текущая группа)."));
     updateWindowTitle();
 }
@@ -1243,15 +1509,36 @@ void MainWindow::updateStatsPanel()
     auto *statsText = findChild<QPlainTextEdit *>(QStringLiteral("statsText"));
     if (!statsText)
         return;
+    const int tabIndex = m_tabs ? m_tabs->currentIndex() : 0;
     QStringList lines;
-    lines << tr("Студентов: %1").arg(m_journal.studentCount());
-    lines << tr("Предметов: %1").arg(m_journal.subjectCount());
-    lines << tr("Средний балл: %1").arg(m_journal.averageAll(), 0, 'f', 2);
-    for (int i = 0; i < m_journal.subjectCount(); ++i) {
-        lines << QStringLiteral("%1: %2")
-                     .arg(m_journal.subjects().at(i).name)
-                     .arg(m_journal.averageBySubject(i), 0, 'f', 2);
+
+    if (tabIndex == 1 && streamGroups().size() > 1) {
+        auto groups = streamGroups();
+        int totalStudents = 0;
+        for (const auto &g : groups)
+            totalStudents += g.studentCount();
+
+        lines << tr("Поток: %1 групп").arg(groups.size());
+        lines << tr("Студентов всего: %1").arg(totalStudents);
+        lines << tr("Предметов: %1").arg(groups.first().subjectCount());
+        lines << tr("Средний балл (поток): %1").arg(Statistics::averageAllStream(groups), 0, 'f', 2);
+        for (int i = 0; i < groups.first().subjectCount(); ++i) {
+            lines << QStringLiteral("%1 (поток): %2")
+                         .arg(groups.first().subjects().at(i).name)
+                         .arg(Statistics::averageBySubjectStream(groups, i), 0, 'f', 2);
+        }
+    } else {
+        lines << tr("Группа: %1").arg(m_journal.groupName().isEmpty() ? tr("не задана") : m_journal.groupName());
+        lines << tr("Студентов: %1").arg(m_journal.studentCount());
+        lines << tr("Предметов: %1").arg(m_journal.subjectCount());
+        lines << tr("Средний балл: %1").arg(m_journal.averageAll(), 0, 'f', 2);
+        for (int i = 0; i < m_journal.subjectCount(); ++i) {
+            lines << QStringLiteral("%1: %2")
+                         .arg(m_journal.subjects().at(i).name)
+                         .arg(m_journal.averageBySubject(i), 0, 'f', 2);
+        }
     }
+
     statsText->setPlainText(lines.join("\n"));
 }
 

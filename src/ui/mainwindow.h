@@ -14,8 +14,30 @@
 #include <QComboBox>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QTableView>
 
 class QCloseEvent;
+class TableView;
+
+class TableView : public QTableView
+{
+    Q_OBJECT
+public:
+    explicit TableView(QWidget *parent = nullptr);
+
+signals:
+    void tripleClickedRow(int row);
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+
+private:
+    int m_lastRow = -1;
+    int m_clickCount = 0;
+    qint64 m_lastClickMs = 0;
+};
 
 class MainWindow : public QMainWindow
 {
@@ -39,14 +61,17 @@ private slots:
     void removeStudent();
     void insertStudent();
     void sortStudents();
-    void calculateStats();
+    void calculateGroupStats();
+    void calculateStreamStats();
     void buildHistogram();
     void onItemChanged(QStandardItem *item);
     void onHeaderClicked(int section);
     void onRowsMoved(const QModelIndex &, int, int, const QModelIndex &, int);
     void addGroupToStream();
+    void buildStreamFromFiles();
     void clearStream();
     void resizeSectionToContents(int section);
+    void saveStreamReportAs();
     void saveStreamAs();
     void openStream();
     void applyFilter();
@@ -71,8 +96,10 @@ private:
     QString streamSummary() const;
     bool ensureNameValid(const QString &text, const QString &context, QModelIndex focusIdx = QModelIndex());
     bool ensureTextValid(const QString &text, const QRegularExpression &re, const QString &context, QModelIndex focusIdx = QModelIndex());
+    QString normalizeSurname(const QString &text) const;
     void updateStatsPanel();
     QString promptTextWithValidator(const QString &title, const QString &label, const QString &def, QValidator *validator, bool &ok);
+    QString promptSurnameCyrillic(const QString &title, const QString &label, const QString &def, bool &ok);
     void refreshStreamTable();
     void saveAll();
 

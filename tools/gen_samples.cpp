@@ -15,6 +15,7 @@ GroupJournal makeGroup(const QString &name, const QVector<Subject> &subjects, co
     studs.reserve(studData.size());
     for (const auto &p : studData) {
         Student s;
+        s.id = 0; // будет назначен при setStudents
         s.surname = p.first;
         s.marks = p.second;
         studs.push_back(s);

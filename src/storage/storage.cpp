@@ -11,7 +11,7 @@
 
 namespace
 {
-constexpr qint32 kFormatVersion = 1;
+constexpr qint32 kFormatVersion = 3;
 // Используем совместимый формат Qt 5.15 для сериализации, чтобы файлы одинаково читались в Qt5/Qt6.
 constexpr QDataStream::Version kStreamVersion = QDataStream::Qt_5_15;
 }
@@ -45,6 +45,7 @@ bool saveJournal(const GroupJournal &journal, const QString &fileName, QString &
             out << sub.name;
 
         for (const auto &st : journal.students()) {
+            out << st.id;
             out << st.surname;
             for (int mark : st.marks)
                 out << qint32(mark);
@@ -75,7 +76,7 @@ bool loadJournal(GroupJournal &journal, const QString &fileName, QString &error)
 
     qint32 version = 0;
     in >> version;
-    if (version != kFormatVersion) {
+    if (version < 1 || version > kFormatVersion) {
         error = QObject::tr("Неподдерживаемая версия файла.");
         return false;
     }
@@ -106,6 +107,15 @@ bool loadJournal(GroupJournal &journal, const QString &fileName, QString &error)
     students.reserve(studentsCount);
     for (int i = 0; i < studentsCount; ++i) {
         Student st;
+        if (version >= 3) {
+            in >> st.id;
+        } else if (version == 2) {
+            qint64 numericId = 0;
+            in >> numericId;
+            st.id = QString::number(numericId);
+        } else {
+            st.id.clear();
+        }
         in >> st.surname;
         st.marks.resize(subjectsCount);
         for (int j = 0; j < subjectsCount; ++j) {
@@ -159,6 +169,7 @@ bool saveStream(const QVector<GroupJournal> &groups, const QString &fileName, QS
         for (const auto &sub : journal.subjects())
             out << sub.name;
         for (const auto &st : journal.students()) {
+            out << st.id;
             out << st.surname;
             for (int mark : st.marks)
                 out << qint32(mark);
@@ -182,7 +193,7 @@ bool loadStream(QVector<GroupJournal> &groups, const QString &fileName, QString 
     in.setVersion(kStreamVersion);
     qint32 version = 0;
     in >> version;
-    if (version != kFormatVersion) {
+    if (version < 1 || version > kFormatVersion) {
         error = QObject::tr("Неподдерживаемая версия файла потока.");
         return false;
     }
@@ -217,6 +228,15 @@ bool loadStream(QVector<GroupJournal> &groups, const QString &fileName, QString 
         students.reserve(studentsCount);
         for (int i = 0; i < studentsCount; ++i) {
             Student st;
+            if (version >= 3) {
+                in >> st.id;
+            } else if (version == 2) {
+                qint64 numericId = 0;
+                in >> numericId;
+                st.id = QString::number(numericId);
+            } else {
+                st.id.clear();
+            }
             in >> st.surname;
             st.marks.resize(subjectsCount);
             for (int j = 0; j < subjectsCount; ++j) {
@@ -314,6 +334,78 @@ bool saveReportTxt(const GroupJournal &journal, const QVector<GroupJournal> &str
         if (!rejected.isEmpty()) {
             out << QObject::tr("Исключены из потока (несовместимые предметы): ") << rejected.join(", ") << "\n";
         }
+    }
+
+    if (out.status() != QTextStream::Ok) {
+        error = QObject::tr("Ошибка записи отчёта.");
+        return false;
+    }
+    return true;
+}
+
+bool saveStreamReportTxt(const QVector<GroupJournal> &streamGroups, const QStringList &rejected, const QString &fileName, QString &error)
+{
+    if (streamGroups.size() < 2) {
+        error = QObject::tr("Недостаточно групп для потока.");
+        return false;
+    }
+    QFile file(fileName);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        error = QObject::tr("Не удалось открыть файл для отчёта: %1").arg(file.errorString());
+        return false;
+    }
+
+    QTextStream out(&file);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    out.setEncoding(QStringConverter::Utf8);
+#else
+    out.setCodec("UTF-8");
+#endif
+
+    const GroupJournal &base = streamGroups.first();
+    out << QObject::tr("Отчёт по потоку (всего групп: %1)\n\n").arg(streamGroups.size());
+    out << QObject::tr("Предметы:") << "\n";
+    for (int i = 0; i < base.subjectCount(); ++i)
+        out << "  " << i + 1 << ". " << base.subjects().at(i).name << "\n";
+
+    out << "\n" << QObject::tr("Средние баллы по предметам (по каждой группе):") << "\n";
+    for (int i = 0; i < base.subjectCount(); ++i) {
+        out << base.subjects().at(i).name << ":\n";
+        for (const auto &g : streamGroups) {
+            out << "  " << g.groupName() << ": "
+                << QString::number(g.averageBySubject(i), 'f', 2) << "\n";
+        }
+        out << "  " << QObject::tr("Поток") << ": "
+            << QString::number(Statistics::averageBySubjectStream(streamGroups, i), 'f', 2) << "\n";
+    }
+
+    out << "\n" << QObject::tr("Средний балл по всем экзаменам:") << "\n";
+    for (const auto &g : streamGroups) {
+        out << "  " << g.groupName() << ": "
+            << QString::number(g.averageAll(), 'f', 2) << "\n";
+    }
+    out << "  " << QObject::tr("Поток") << ": "
+        << QString::number(Statistics::averageAllStream(streamGroups), 'f', 2) << "\n";
+
+    out << "\n" << QObject::tr("Доля сдавших (>=3) по предметам, %:") << "\n";
+    for (int i = 0; i < base.subjectCount(); ++i) {
+        int pass = 0, total = 0;
+        for (const auto &g : streamGroups) {
+            for (const auto &st : g.students()) {
+                int mark = st.marks.value(i, 0);
+                if (mark > 0) {
+                    ++total;
+                    if (mark >= 3)
+                        ++pass;
+                }
+            }
+        }
+        out << "  " << base.subjects().at(i).name << ": "
+            << QString::number(total == 0 ? 0.0 : (100.0 * pass / total), 'f', 2) << "%\n";
+    }
+
+    if (!rejected.isEmpty()) {
+        out << "\n" << QObject::tr("Исключены из потока (несовместимые предметы): ") << rejected.join(", ") << "\n";
     }
 
     if (out.status() != QTextStream::Ok) {
