@@ -17,6 +17,7 @@ void GroupJournal::setSubjects(const QVector<Subject> &subjects)
     if (subjects.size() > kMaxSubjects)
         return;
     m_subjects = subjects;
+    invalidateSavedOrder();
     ensureMarksSize();
 }
 
@@ -29,6 +30,7 @@ bool GroupJournal::setStudents(const QVector<Student> &students)
             return false;
     }
     m_students = students;
+    invalidateSavedOrder();
     ensureMarksSize();
     return true;
 }
@@ -46,6 +48,7 @@ bool GroupJournal::addStudentSorted(const QString &surname)
     auto it = std::lower_bound(m_students.begin(), m_students.end(), surname,
                                [](const Student &s, const QString &v) { return s.surname.localeAwareCompare(v) < 0; });
     m_students.insert(it, st);
+    invalidateSavedOrder();
     return true;
 }
 
@@ -54,6 +57,7 @@ bool GroupJournal::removeStudent(int row)
     if (row < 0 || row >= m_students.size())
         return false;
     m_students.removeAt(row);
+    invalidateSavedOrder();
     return true;
 }
 
@@ -71,6 +75,7 @@ bool GroupJournal::insertStudent(int row, const QString &surname)
     st.surname = surname.trimmed();
     st.marks = QVector<int>(m_subjects.size(), 0);
     m_students.insert(row, st);
+    invalidateSavedOrder();
     return true;
 }
 
@@ -85,13 +90,16 @@ void GroupJournal::sortByColumn(int column, Qt::SortOrder order)
 {
     if (m_savedOrder.isEmpty())
         m_savedOrder = m_students;
-    if (column <= 0) {
+    // column: 1 = surname, 2+ = subjects (offset 2)
+    if (column <= 1) {
         sortBySurname();
         if (order == Qt::DescendingOrder)
             std::reverse(m_students.begin(), m_students.end());
         return;
     }
-    const int subj = column - 1;
+    const int subj = column - 2;
+    if (subj < 0 || subj >= m_subjects.size())
+        return;
     std::sort(m_students.begin(), m_students.end(), [order, subj](const Student &a, const Student &b) {
         int ma = a.marks.value(subj, 0);
         int mb = b.marks.value(subj, 0);
@@ -126,6 +134,8 @@ bool GroupJournal::setMark(int studentRow, int subjectCol, int mark)
     if (mark != 0 && (mark < 2 || mark > 5))
         return false;
     m_students[studentRow].marks[subjectCol] = mark;
+    // изменение данных обнуляет сохранённый порядок
+    invalidateSavedOrder();
     return true;
 }
 
@@ -134,6 +144,7 @@ bool GroupJournal::setSurname(int studentRow, const QString &surname)
     if (studentRow < 0 || studentRow >= m_students.size())
         return false;
     m_students[studentRow].surname = surname;
+    invalidateSavedOrder();
     return true;
 }
 
@@ -188,6 +199,6 @@ bool GroupJournal::isNameValid(const QString &text, int maxLen)
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty() || trimmed.size() > maxLen)
         return false;
-    static const QRegularExpression re(QStringLiteral("^[\\p{L}\\s\\-\\.']+$"));
+    static const QRegularExpression re(QStringLiteral("^[А-Яа-яЁё\\s\\-\\.']+$"));
     return re.match(trimmed).hasMatch();
 }

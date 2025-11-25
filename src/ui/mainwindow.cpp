@@ -35,6 +35,7 @@
 #else
 #include <QSvgGenerator>
 #endif
+#include <QDebug>
 #include <QColor>
 #include <QGroupBox>
 #include <QPushButton>
@@ -45,9 +46,17 @@
 #include <QDialogButtonBox>
 #include <QComboBox>
 #include <QSpinBox>
+#include <QSignalBlocker>
 
 namespace
 {
+struct ScopedFlag
+{
+    explicit ScopedFlag(bool &ref) : flag(ref) { flag = true; }
+    ~ScopedFlag() { flag = false; }
+    bool &flag;
+};
+
 class ScoreDelegate : public QStyledItemDelegate
 {
 public:
@@ -89,7 +98,7 @@ public:
     QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &, const QModelIndex &) const override
     {
         auto *edit = new QLineEdit(parent);
-        auto *validator = new QRegularExpressionValidator(QRegularExpression(QStringLiteral("^[\\p{L}\\s\\-\\.']{0,64}$")), edit);
+        auto *validator = new QRegularExpressionValidator(QRegularExpression(QStringLiteral("^[А-Яа-яЁё\\s\\-\\.']{0,64}$")), edit);
         edit->setValidator(validator);
         return edit;
     }
@@ -132,11 +141,19 @@ void MainWindow::setupUi()
     m_table->setModel(m_model);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    m_table->setDragDropMode(QAbstractItemView::InternalMove);
-    m_table->setDefaultDropAction(Qt::MoveAction);
+    m_table->setDragDropMode(QAbstractItemView::NoDragDrop);
+    m_table->setDefaultDropAction(Qt::IgnoreAction);
     m_table->setDragDropOverwriteMode(false);
-    m_table->setDropIndicatorShown(true);
+    m_table->setDropIndicatorShown(false);
     m_table->horizontalHeader()->setSectionsMovable(true);
+    connect(m_table->horizontalHeader(), &QHeaderView::sectionMoved, this, [this]() {
+        if (m_table)
+            m_headerState = m_table->horizontalHeader()->saveState();
+    });
+    connect(m_table->horizontalHeader(), &QHeaderView::sectionResized, this, [this]() {
+        if (m_table)
+            m_headerState = m_table->horizontalHeader()->saveState();
+    });
     m_table->setWordWrap(true);
     m_table->verticalHeader()->setDefaultSectionSize(28);
     m_table->setSortingEnabled(false);
@@ -217,26 +234,46 @@ void MainWindow::setupMenus()
     QIcon iconChart(QStringLiteral(":/icon_chart.png"));
     QIcon iconReport(QStringLiteral(":/icon_report.png"));
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    auto addIcon = [this](QMenu *m, const QIcon &ic, const QString &text, const QKeySequence &sc, auto slot) {
+        return m->addAction(ic, text, sc, this, slot);
+    };
+    auto addText = [this](QMenu *m, const QString &text, const QKeySequence &sc, auto slot) {
+        return m->addAction(text, sc, this, slot);
+    };
+#else
+    auto addIcon = [this](QMenu *m, const QIcon &ic, const QString &text, const QKeySequence &sc, auto slot) {
+        QAction *a = m->addAction(ic, text, this, slot);
+        a->setShortcut(sc);
+        return a;
+    };
+    auto addText = [this](QMenu *m, const QString &text, const QKeySequence &sc, auto slot) {
+        QAction *a = m->addAction(text, this, slot);
+        a->setShortcut(sc);
+        return a;
+    };
+#endif
+
     auto *fileMenu = menuBar()->addMenu(tr("Файл"));
-    fileMenu->addAction(iconNew, tr("Создать"), QKeySequence::New, this, &MainWindow::createNew);
-    fileMenu->addAction(iconOpen, tr("Открыть…"), QKeySequence::Open, this, &MainWindow::openFile);
-    m_actSave = fileMenu->addAction(iconSave, tr("Сохранить"), QKeySequence::Save, this, &MainWindow::saveFile);
-    fileMenu->addAction(tr("Сохранить как…"), QKeySequence::SaveAs, this, &MainWindow::saveFileAs);
-    fileMenu->addSeparator();
-    fileMenu->addAction(iconReport, tr("Сохранить результаты как…"), this, &MainWindow::saveReportAs);
-    fileMenu->addAction(iconChart, tr("Сохранить график как…"), this, &MainWindow::saveChartAs);
-    fileMenu->addSeparator();
-    fileMenu->addAction(iconQuit, tr("Выход"), QKeySequence::Quit, this, &QWidget::close);
+    fileMenu->addSection(tr("Исходные данные"));
+    addIcon(fileMenu, iconNew, tr("Создать"), QKeySequence::New, &MainWindow::createNew);
+    addIcon(fileMenu, iconOpen, tr("Открыть…"), QKeySequence::Open, &MainWindow::openFile);
+    m_actSave = addIcon(fileMenu, iconSave, tr("Сохранить"), QKeySequence::Save, &MainWindow::saveFile);
+    addText(fileMenu, tr("Сохранить как…"), QKeySequence::SaveAs, &MainWindow::saveFileAs);
+    fileMenu->addSection(tr("Завершение"));
+    addIcon(fileMenu, iconQuit, tr("Завершение работы"), QKeySequence::Quit, &QWidget::close);
 
     auto *editMenu = menuBar()->addMenu(tr("Редактирование"));
-    editMenu->addAction(tr("Добавить студента"), QKeySequence(Qt::CTRL | Qt::Key_D), this, &MainWindow::addStudent);
-    editMenu->addAction(tr("Вставить студента"), QKeySequence(Qt::CTRL | Qt::Key_I), this, &MainWindow::insertStudent);
-    editMenu->addAction(tr("Удалить студента"), QKeySequence::Delete, this, &MainWindow::removeStudent);
-    editMenu->addAction(tr("Сортировать по фамилии"), QKeySequence(Qt::CTRL | Qt::Key_L), this, &MainWindow::sortStudents);
+    addText(editMenu, tr("Добавить студента"), QKeySequence(Qt::CTRL | Qt::Key_D), &MainWindow::addStudent);
+    addText(editMenu, tr("Вставить студента"), QKeySequence(Qt::CTRL | Qt::Key_I), &MainWindow::insertStudent);
+    addText(editMenu, tr("Удалить студента"), QKeySequence::Delete, &MainWindow::removeStudent);
 
     auto *resultMenu = menuBar()->addMenu(tr("Результаты"));
-    resultMenu->addAction(tr("Рассчитать средние"), QKeySequence(Qt::CTRL | Qt::Key_R), this, &MainWindow::calculateStats);
-    resultMenu->addAction(iconChart, tr("Построить гистограмму"), QKeySequence(Qt::CTRL | Qt::Key_G), this, &MainWindow::buildHistogram);
+    addText(resultMenu, tr("Рассчитать средние"), QKeySequence(Qt::CTRL | Qt::Key_R), &MainWindow::calculateStats);
+    addIcon(resultMenu, iconChart, tr("Построить гистограмму"), QKeySequence(Qt::CTRL | Qt::Key_G), &MainWindow::buildHistogram);
+    resultMenu->addSeparator();
+    resultMenu->addAction(iconReport, tr("Сохранить отчёт как…"), this, &MainWindow::saveReportAs);
+    resultMenu->addAction(iconChart, tr("Сохранить график как…"), this, &MainWindow::saveChartAs);
     resultMenu->addSeparator();
     resultMenu->addAction(tr("Добавить группу в поток…"), this, &MainWindow::addGroupToStream);
     resultMenu->addAction(tr("Открыть поток…"), this, &MainWindow::openStream);
@@ -244,12 +281,18 @@ void MainWindow::setupMenus()
     resultMenu->addAction(tr("Сохранить всё (группа+поток)…"), this, &MainWindow::saveAll);
     resultMenu->addAction(tr("Очистить поток"), this, &MainWindow::clearStream);
     resultMenu->addSeparator();
-    resultMenu->addAction(tr("Применить фильтр"), this, &MainWindow::applyFilter);
+    resultMenu->addAction(tr("Применить фильтр (фамилия/оценка)"), this, &MainWindow::applyFilter);
     m_actClearFilter = resultMenu->addAction(tr("Сбросить фильтр"), this, &MainWindow::clearFilter);
 }
 
 void MainWindow::refreshModel()
 {
+    QByteArray prevHeaderState;
+    if (m_table && m_table->horizontalHeader())
+        prevHeaderState = m_table->horizontalHeader()->saveState();
+    if (!m_headerState.isEmpty())
+        prevHeaderState = m_headerState;
+
     m_updatingModel = true;
     m_model->clear();
 
@@ -283,6 +326,8 @@ void MainWindow::refreshModel()
         }
     }
 
+    const bool hadHeaderState = !prevHeaderState.isEmpty();
+
     // делегаты для оценок
     for (int c = 2; c < cols; ++c)
         m_table->setItemDelegateForColumn(c, new ScoreDelegate(m_table));
@@ -290,12 +335,17 @@ void MainWindow::refreshModel()
     m_table->setColumnWidth(0, 40);
     m_table->setColumnHidden(0, false);
 
-    m_table->resizeColumnsToContents();
+    if (!hadHeaderState)
+        m_table->resizeColumnsToContents();
     m_table->horizontalHeader()->setStretchLastSection(true);
     m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);
     m_table->horizontalHeader()->setSortIndicatorShown(m_sortEnabled);
     if (m_sortEnabled)
         m_table->horizontalHeader()->setSortIndicator(m_lastSortColumn, m_lastSortOrder);
+    if (!prevHeaderState.isEmpty()) {
+        m_table->horizontalHeader()->restoreState(prevHeaderState);
+        m_headerState = prevHeaderState;
+    }
     m_updatingModel = false;
     updateStatsPanel();
     if (m_filterSubject) {
@@ -376,11 +426,11 @@ void MainWindow::createNew()
     GroupJournal journal;
 
     bool ok = false;
-    auto *groupNameValidator = new QRegularExpressionValidator(QRegularExpression(QStringLiteral("^[\\p{L}\\s\\-\\.']{1,64}$")), this);
+    auto *groupNameValidator = new QRegularExpressionValidator(QRegularExpression(QStringLiteral("^[\\p{L}\\d\\s\\-\\.']{1,64}$")), this);
     const QString groupName = promptTextWithValidator(tr("Новый журнал"), tr("Название группы:"), QString(), groupNameValidator, ok);
     if (!ok)
         return;
-    if (!ensureNameValid(groupName, tr("Название группы")))
+    if (!ensureTextValid(groupName, QRegularExpression(QStringLiteral("^[\\p{L}\\d\\s\\-\\.']{1,64}$")), tr("Название группы")))
         return;
     journal.setGroupName(groupName.trimmed());
 
@@ -398,10 +448,10 @@ void MainWindow::createNew()
                                                         QString(), groupNameValidator, ok);
         if (!ok)
             return;
-        if (!ensureNameValid(subject, tr("Название предмета")))
-            return;
-        subjects.append({subject.trimmed()});
-    }
+    if (!ensureTextValid(subject, QRegularExpression(QStringLiteral("^[\\p{L}\\d\\s\\-\\.']{1,64}$")), tr("Название предмета")))
+        return;
+    subjects.append({subject.trimmed()});
+}
     journal.setSubjects(subjects);
 
     int studentsCount = QInputDialog::getInt(this, tr("Новый журнал"),
@@ -657,6 +707,11 @@ void MainWindow::openStream()
 
 void MainWindow::addStudent()
 {
+    if (m_journal.subjectCount() == 0) {
+        QMessageBox::warning(this, tr("Нет группы"),
+                             tr("Сначала создайте или откройте группу, чтобы добавить студентов."));
+        return;
+    }
     bool ok = false;
     const QString surname = QInputDialog::getText(this, tr("Добавить студента"),
                                                   tr("Фамилия:"), QLineEdit::Normal,
@@ -671,10 +726,17 @@ void MainWindow::addStudent()
     }
     refreshModel();
     setModified(true);
+    // после удаления обновляем фильтр/видимость, чтобы не вернулись скрытые строки
+    clearFilter();
 }
 
 void MainWindow::insertStudent()
 {
+    if (m_journal.subjectCount() == 0) {
+        QMessageBox::warning(this, tr("Нет группы"),
+                             tr("Сначала создайте или откройте группу, чтобы вставить студентов."));
+        return;
+    }
     bool ok = false;
     QString surname = QInputDialog::getText(this, tr("Вставить студента"),
                                             tr("Фамилия:"), QLineEdit::Normal,
@@ -704,6 +766,11 @@ void MainWindow::insertStudent()
 
 void MainWindow::removeStudent()
 {
+    if (m_journal.subjectCount() == 0) {
+        QMessageBox::warning(this, tr("Нет группы"),
+                             tr("Сначала создайте или откройте группу, чтобы удалять студентов."));
+        return;
+    }
     const auto rows = m_table->selectionModel()->selectedRows();
     if (rows.isEmpty())
         return;
@@ -818,10 +885,23 @@ void MainWindow::onItemChanged(QStandardItem *item)
 {
     if (m_updatingModel || !item)
         return;
+    if (item->model() != m_model)
+        return;
+    QSignalBlocker guard(m_model);
+    ScopedFlag scoped(m_updatingModel);
     const int row = item->row();
     const int col = item->column();
     if (row < 0 || col < 0)
         return;
+    if (row >= m_model->rowCount() || col >= m_model->columnCount()) {
+        refreshModel();
+        return;
+    }
+    if (row >= m_journal.studentCount()) {
+        // рассинхрон модели и данных — перерисуем и выйдем
+        refreshModel();
+        return;
+    }
 
     if (col == 0) { // номер строки, не редактируем
         return;
@@ -831,20 +911,40 @@ void MainWindow::onItemChanged(QStandardItem *item)
         const QString surname = item->text().trimmed();
         if (!ensureNameValid(surname, tr("Фамилия"), item->index())) {
             m_updatingModel = true;
-            item->setText(m_journal.students().at(row).surname);
+            if (row < m_journal.students().size())
+                item->setText(m_journal.students().at(row).surname);
             m_updatingModel = false;
             return;
         }
         m_journal.setSurname(row, surname);
     } else {
+        const int subj = col - 2;
+        if (subj < 0 || subj >= m_journal.subjectCount()) {
+            refreshModel();
+            return;
+        }
         const QString text = item->text().trimmed();
         if (text.isEmpty()) {
-            m_journal.setMark(row, col - 2, 0);
+            m_journal.setMark(row, subj, 0);
         } else {
             bool ok = false;
             int val = text.toInt(&ok);
             if (ok && val >= 2 && val <= 5) {
-                m_journal.setMark(row, col - 2, val);
+                int oldVal = (row < m_journal.students().size() && subj < m_journal.subjectCount())
+                                 ? m_journal.students().at(row).marks.value(subj, 0)
+                                 : -1;
+                if (!m_journal.setMark(row, subj, val)) {
+                    showStatusTemp(tr("Ошибка записи оценки."));
+                    refreshModel();
+                    return;
+                }
+                const QString subjName = (subj >= 0 && subj < m_journal.subjectCount())
+                                             ? m_journal.subjects().at(subj).name
+                                             : QStringLiteral("?");
+                const QString studentName = (row >= 0 && row < m_journal.students().size())
+                                                ? m_journal.students().at(row).surname
+                                                : QStringLiteral("?");
+                qDebug() << "[mark]" << studentName << "col" << subj << subjName << "old" << oldVal << "new" << val;
                 item->setData(QVariant(), Qt::BackgroundRole);
             } else {
                 item->setText(QString());
@@ -858,26 +958,31 @@ void MainWindow::onItemChanged(QStandardItem *item)
 
 void MainWindow::onHeaderClicked(int section)
 {
+    // не сортируем/не фильтруем по столбцу №
+    if (section == 0)
+        return;
+    // цикл: по умолчанию -> возрастание -> убывание -> по умолчанию
     if (!m_sortEnabled || m_lastSortColumn != section) {
+        // переход из "по умолчанию" в возрастание
         m_sortEnabled = true;
         m_lastSortColumn = section;
         m_lastSortOrder = Qt::AscendingOrder;
         sortDataByColumn(section, m_lastSortOrder);
         return;
     }
+
     if (m_lastSortOrder == Qt::AscendingOrder) {
         m_lastSortOrder = Qt::DescendingOrder;
         sortDataByColumn(section, m_lastSortOrder);
-    } else if (m_lastSortOrder == Qt::DescendingOrder) {
-        m_sortEnabled = false;
-        m_journal.restoreOrder();
-        refreshModel();
-        m_table->horizontalHeader()->setSortIndicatorShown(false);
-    } else {
-        m_lastSortOrder = Qt::AscendingOrder;
-        m_sortEnabled = true;
-        sortDataByColumn(section, m_lastSortOrder);
+        return;
     }
+
+    // убывание -> сброс к исходному порядку
+    m_sortEnabled = false;
+    m_lastSortOrder = Qt::AscendingOrder;
+    m_journal.restoreOrder();
+    refreshModel();
+    m_table->horizontalHeader()->setSortIndicatorShown(false);
 }
 
 void MainWindow::sortDataByColumn(int column, Qt::SortOrder order)
@@ -910,7 +1015,10 @@ void MainWindow::onRowsMoved(const QModelIndex &, int, int, const QModelIndex &,
     QVector<Student> newOrder;
     for (int row = 0; row < m_model->rowCount(); ++row) {
         Student st;
-        st.surname = m_model->item(row, 1)->text().trimmed();
+        auto *surnameItem = m_model->item(row, 1);
+        if (!surnameItem)
+            continue;
+        st.surname = surnameItem->text().trimmed();
         if (!GroupJournal::isNameValid(st.surname)) {
             showStatusTemp(tr("Недопустимая фамилия после перетаскивания."));
             refreshModel();
@@ -918,7 +1026,10 @@ void MainWindow::onRowsMoved(const QModelIndex &, int, int, const QModelIndex &,
         }
         st.marks.resize(m_journal.subjectCount());
         for (int col = 2; col < m_model->columnCount(); ++col) {
-            const QString text = m_model->item(row, col)->text().trimmed();
+            auto *cell = m_model->item(row, col);
+            if (!cell)
+                continue;
+            const QString text = cell->text().trimmed();
             bool ok = false;
             int mark = text.toInt(&ok);
             st.marks[col - 1] = (ok && mark >= 2 && mark <= 5) ? mark : 0;
@@ -953,7 +1064,21 @@ bool MainWindow::ensureNameValid(const QString &text, const QString &context, QM
 {
     if (GroupJournal::isNameValid(text))
         return true;
-    showStatusTemp(tr("%1: допустимы буквы, пробел, - . ', длина до 64.").arg(context));
+    showStatusTemp(tr("%1: только кириллица, пробел, - . ', длина до 64.").arg(context));
+    if (focusIdx.isValid()) {
+        m_table->setCurrentIndex(focusIdx);
+        m_table->edit(focusIdx);
+        m_model->setData(focusIdx, QColor(Qt::red), Qt::BackgroundRole);
+    }
+    return false;
+}
+
+bool MainWindow::ensureTextValid(const QString &text, const QRegularExpression &re, const QString &context, QModelIndex focusIdx)
+{
+    const QString trimmed = text.trimmed();
+    if (re.match(trimmed).hasMatch())
+        return true;
+    showStatusTemp(tr("%1: допустимы буквы/цифры, пробел, - . ', длина до 64.").arg(context));
     if (focusIdx.isValid()) {
         m_table->setCurrentIndex(focusIdx);
         m_table->edit(focusIdx);
@@ -1018,28 +1143,33 @@ void MainWindow::applyFilter()
     if (!filterEdit)
         return;
     bool anyHidden = false;
-    if (m_filterMode && m_filterMode->currentIndex() == 0) {
-        const QString pattern = filterEdit->text().trimmed();
+    const int mode = m_filterMode ? m_filterMode->currentIndex() : -1;
+    const QString pattern = filterEdit->text().trimmed();
+    if (mode == 0) { // фамилия
         if (pattern.isEmpty()) {
             clearFilter();
             return;
         }
         for (int row = 0; row < m_model->rowCount(); ++row) {
-            const QString name = m_model->item(row, 1)->text();
-            m_table->setRowHidden(row, !name.contains(pattern, Qt::CaseInsensitive));
-            if (m_table->isRowHidden(row))
-                anyHidden = true;
+            auto *cell = m_model->item(row, 1);
+            const QString name = cell ? cell->text() : QString();
+            bool pass = name.contains(pattern, Qt::CaseInsensitive);
+            m_table->setRowHidden(row, !pass);
+            anyHidden = anyHidden || !pass;
         }
         showStatusTemp(tr("Фильтр (фамилия): %1").arg(pattern));
-    } else if (m_filterMode) {
+    } else if (mode == 1) { // оценка
         int subj = m_filterSubject ? m_filterSubject->currentIndex() : 0;
+        if (subj < 0 || subj >= m_journal.subjectCount())
+            subj = 0;
         int threshold = m_filterMark ? m_filterMark->value() : 3;
         for (int row = 0; row < m_model->rowCount(); ++row) {
-            int mark = m_model->item(row, subj + 2)->text().toInt();
-            bool pass = mark >= threshold;
+            auto *cell = m_model->item(row, subj + 2);
+            bool ok = false;
+            int mark = cell ? cell->text().toInt(&ok) : 0;
+            bool pass = ok && mark >= threshold;
             m_table->setRowHidden(row, !pass);
-            if (m_table->isRowHidden(row))
-                anyHidden = true;
+            anyHidden = anyHidden || !pass;
         }
         showStatusTemp(tr("Фильтр (оценка ≥ %1) по %2").arg(threshold).arg(m_filterSubject ? m_filterSubject->currentText() : QString()));
     }
@@ -1055,6 +1185,8 @@ void MainWindow::clearFilter()
     auto *filterEdit = findChild<QLineEdit *>(QStringLiteral("filterEdit"));
     if (filterEdit)
         filterEdit->clear();
+    if (m_filterMode)
+        m_filterMode->setCurrentIndex(0); // по умолчанию фамилия
     showStatusTemp(tr("Фильтр снят."));
     updateFilterIndicator();
     if (m_actClearFilter)

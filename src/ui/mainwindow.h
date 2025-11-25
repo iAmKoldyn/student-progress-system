@@ -70,6 +70,7 @@ private:
     QVector<GroupJournal> streamGroups() const;
     QString streamSummary() const;
     bool ensureNameValid(const QString &text, const QString &context, QModelIndex focusIdx = QModelIndex());
+    bool ensureTextValid(const QString &text, const QRegularExpression &re, const QString &context, QModelIndex focusIdx = QModelIndex());
     void updateStatsPanel();
     QString promptTextWithValidator(const QString &title, const QString &label, const QString &def, QValidator *validator, bool &ok);
     void refreshStreamTable();
@@ -88,6 +89,7 @@ private:
     QTableView *m_table = nullptr;
     QStandardItemModel *m_model = nullptr;
     HistogramView *m_histogram = nullptr;
+    QByteArray m_headerState;
     QLabel *m_filterIndicator = nullptr;
     QComboBox *m_filterMode = nullptr;
     QComboBox *m_filterSubject = nullptr;

@@ -41,6 +41,7 @@ public:
     void sortByColumn(int column, Qt::SortOrder order);
     void restoreOrder();
     void ensureMarksSize();
+    void invalidateSavedOrder() { m_savedOrder.clear(); }
     static bool isNameValid(const QString &text, int maxLen = 64);
 
     bool setMark(int studentRow, int subjectCol, int mark);
