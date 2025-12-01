@@ -1,0 +1,104 @@
+@startuml
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam linetype ortho
+
+title Журнал успеваемости — архитектура
+
+class MainWindow {
+  - GroupJournal m_journal
+  - QVector<GroupJournal> m_streamExtra
+  - QStringList m_streamRejected
+  - QStandardItemModel* m_model
+  - QStandardItemModel* m_streamModel
+  --
+  + createNew()
+  + openFile()
+  + saveFile()
+  + addStudent()
+  + insertStudent()
+  + removeStudent()
+  + sortStudents()
+  + calculateGroupStats()
+  + calculateStreamStats()
+  + buildHistogram()
+  + addGroupToStream()
+  + buildStreamFromFiles()
+  + saveReportAs()
+  + saveStreamReportAs()
+}
+
+class HistogramView {
+  + showAdvanced(...)
+}
+
+class TableView {
+  + mousePressEvent()
+  + mouseDoubleClickEvent()
+  + keyPressEvent()
+}
+
+class GroupJournal {
+  - QString m_groupName
+  - QVector<Subject> m_subjects
+  - QVector<Student> m_students
+  --
+  + bool setStudents(QVector<Student>)
+  + bool addStudentSorted(QString surname)
+  + bool insertStudent(int row, QString surname)
+  + bool removeStudent(int row)
+  + void sortBySurname()
+  + double averageBySubject(int idx) const
+  + double averageAll() const
+  + int subjectCount() const
+  + int studentCount() const
+}
+
+class Subject {
+  + QString name
+}
+
+class Student {
+  + QString id  <<UUID>>
+  + QString surname
+  + QVector<int> marks  <<size = subjects>>
+}
+
+class Storage {
+  + bool saveJournal(GroupJournal, QString, QString&)
+  + bool loadJournal(GroupJournal&, QString, QString&)
+  + bool saveStream(QVector<GroupJournal>, QString, QString&)
+  + bool loadStream(QVector<GroupJournal>&, QString, QString&)
+  + bool saveReportTxt(GroupJournal, QVector<GroupJournal>, QStringList, QString, QString&)
+  + bool saveStreamReportTxt(QVector<GroupJournal>, QStringList, QString, QString&)
+}
+
+class Statistics {
+  + static double averageBySubjectStream(QVector<GroupJournal>, int)
+  + static double averageAllStream(QVector<GroupJournal>)
+}
+
+MainWindow --> GroupJournal : управляет\nтекущей группой
+MainWindow --> HistogramView : строит графики
+MainWindow --> TableView : редактирование\nданных группы
+MainWindow --> Storage : загрузка/сохранение\nжурнала, потока, отчётов
+MainWindow --> Statistics : расчёт\nсредних
+GroupJournal o-- Subject : предметы
+GroupJournal o-- Student : студенты
+Storage ..> GroupJournal : сериализация
+Statistics ..> GroupJournal : входные данные\nдля потоковых средних
+
+note right of Student
+  marks: 0 или 2–5\n
+  id: UUID (QString)\n
+  surname: кириллица, до 64 символов
+end note
+
+note bottom of MainWindow
+  Qt Widgets UI: меню, таблицы, вкладка потока (read-only),\n
+  валидаторы ввода, фильтры, maybeSave на выход/открытие.\n
+  Поток = базовая группа + совместимые группы\n
+  (одинаковый порядок и названия предметов).
+end note
+
+@enduml

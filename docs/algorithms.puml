@@ -1,0 +1,173 @@
+@startuml
+skinparam shadowing false
+skinparam dpi 120
+title 7.1. Укрупнённый алгоритм UI
+
+start
+:Инициализация QApplication;
+:Создание и показ MainWindow;
+repeat
+  :Ожидание события пользователя;
+  if (Меню «Файл»?) then (да)
+    if (Создать) then (да)
+      :MainWindow::createNew();
+    elseif (Открыть…) then (да)
+      :MainWindow::openFile();
+    elseif (Сохранить / Сохранить как…) then (да)
+      :MainWindow::saveFile()/saveFileAs();
+    elseif (Завершение работы) then (да)
+      :MainWindow::closeEvent();
+    endif
+  elseif (Меню «Редактирование»?) then (да)
+    if (Добавить) then (да)
+      :addStudent();
+    elseif (Вставить) then (да)
+      :insertStudent();
+    elseif (Удалить) then (да)
+      :removeStudent();
+    endif
+  elseif (Меню «Результаты»?) then (да)
+    if (Рассчитать средние (группа)) then (да)
+      :calculateGroupStats();
+    elseif (Рассчитать средние (поток)) then (да)
+      :calculateStreamStats();
+    elseif (Построить гистограмму) then (да)
+      :buildHistogram();
+    elseif (Скрыть гистограмму) then (да)
+      :histogram->hide();
+    elseif (Сохранить отчёт(ы) / график) then (да)
+      :saveReportAs()/saveStreamReportAs()/saveChartAs();
+    elseif (Добавить / Собрать поток) then (да)
+      :addGroupToStream()/buildStreamFromFiles();
+    elseif (Открыть/Сохранить поток) then (да)
+      :openStream()/saveStreamAs()/saveAll();
+    elseif (Очистить поток) then (да)
+      :clearStream();
+    endif
+  elseif (Фильтры/сортировка таблицы?) then (да)
+    if (Сортировка по заголовку) then (да)
+      :onHeaderClicked();
+    elseif (Применить/Сброс фильтра) then (да)
+      :applyFilter()/clearFilter();
+    endif
+  elseif (Редактирование ячеек?) then (да)
+    :onItemChanged();
+  endif
+repeat while (Приложение не закрыто?)
+stop
+@enduml
+
+@startuml
+skinparam shadowing false
+skinparam dpi 120
+title 7.2. MainWindow::openFile()
+
+start
+:maybeSave();
+if (Отмена?) then (да)
+  stop
+endif
+:Диалог \"Открыть…\" (*.bin);
+if (Файл не выбран) then (да)
+  stop
+endif
+:Storage::loadJournal(file);
+if (Ошибка загрузки?) then (да)
+  :Показать сообщение об ошибке;
+  stop
+endif
+:m_journal = загруженные данные;\nm_currentFile = file;\nm_streamExtra.clear();\nm_streamRejected.clear();
+:setModified(false);\nrefreshModel();\nupdateWindowTitle();
+stop
+@enduml
+
+@startuml
+skinparam shadowing false
+skinparam dpi 120
+title 7.3. MainWindow::saveFile()
+
+start
+if (m_currentFile пуст?) then (да)
+  :Диалог \"Сохранить как…\" (*.bin);
+  if (Файл не выбран) then (да)
+    stop
+  endif
+  :m_currentFile = выбранный путь;
+endif
+:Storage::saveJournal(m_journal, m_currentFile);
+if (Ошибка?) then (да)
+  :Сообщение об ошибке;
+  stop
+endif
+:setModified(false);\nupdateWindowTitle();
+stop
+@enduml
+
+@startuml
+skinparam shadowing false
+skinparam dpi 120
+title 7.4. MainWindow::buildStreamFromFiles()
+
+start
+:maybeSave();
+if (Отмена?) then (да)
+  stop
+endif
+:Диалог выбора нескольких *.bin;
+if (Нет файлов) then (да)
+  stop
+endif
+:accepted = {};\nrejected = {};\nесли есть базовая группа → accepted += base;
+repeat
+  :Взять следующий файл;
+  :Storage::loadJournal(g);
+  if (Ошибка загрузки?) then (да)
+    :rejected += файл;\ncontinue;
+  endif
+  if (Нет базы?) then (да)
+    :accepted += g;\ncontinue;
+  endif
+  if (Совместимы предметы?) then (да)
+    :accepted += g;
+  else
+    :rejected += файл;
+  endif
+repeat while (файлы не закончились)
+if (accepted пуст?) then (да)
+  :Сообщение: нет совместимых групп;
+  stop
+endif
+:m_journal = accepted[0];\nm_streamExtra = accepted[1..];\nm_streamRejected = rejected;\nm_currentFile.clear();
+:setModified(false);\nrefreshModel();\nrefreshStreamTable();\nupdateStatsPanel();\nupdateWindowTitle();
+stop
+@enduml
+
+@startuml
+skinparam shadowing false
+skinparam dpi 120
+title 7.5. MainWindow::buildHistogram()
+
+start
+if (m_journal.subjectCount == 0) then (да)
+  stop
+endif
+:cats = предметы;\nvalsGroup = средние по группе;\nvalsStream = средние по потоку (если есть);
+:distPercent = распределение оценок 2..5 (%);\npassGroup/Stream = доля сдавших (>=3);
+:histogram->showAdvanced(title, cats,\nvalsGroup, valsStream,\ndistPercent, passGroup, passStream);\nhistogram->show();
+stop
+@enduml
+
+@startuml
+skinparam shadowing false
+skinparam dpi 120
+title 7.6. MainWindow::closeEvent()
+
+start
+:maybeSave();
+if (Отмена или ошибка сохранения?) then (да)
+  :event->ignore();
+  stop
+endif
+:event->accept();
+stop
+@enduml
