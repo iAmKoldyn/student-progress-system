@@ -59,34 +59,10 @@ install(TARGETS ${PROJECT_NAME}
     ARCHIVE DESTINATION lib
 )
 
-# Install all DLLs and dependencies from build directory (after windeployqt)
-# Note: windeployqt copies DLLs next to the executable in Release/ directory
-if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Windows")
-    # Install all DLLs from Release directory
-    # This will include Qt DLLs copied by windeployqt
-    install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/Release/
-        DESTINATION bin
-        FILES_MATCHING
-        PATTERN "*.dll"
-        PATTERN "*.pdb"
-        EXCLUDE
-        OPTIONAL
-    )
-    
-    # Install Qt plugins subdirectories (platforms, imageformats, etc.)
-    install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/Release/
-        DESTINATION bin
-        FILES_MATCHING
-        PATTERN "platforms/*.dll"
-        PATTERN "imageformats/*.dll"
-        PATTERN "styles/*.dll"
-        PATTERN "printsupport/*.dll"
-        OPTIONAL
-    )
-endif()
-
 # CPack configuration for Windows installer
-if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Windows")
+if(WIN32)
+    include(CPack)
+    
     set(CPACK_GENERATOR "NSIS")
     set(CPACK_PACKAGE_NAME "GradeJournal")
     set(CPACK_PACKAGE_VENDOR "GradeJournal")
@@ -110,45 +86,6 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Windows")
         "Delete '$SMPROGRAMS\\\\$START_MENU_FOLDER\\\\Grade Journal.lnk'"
     )
     
-    # Install Visual C++ Redistributable check and prompt
-    # Определяем версию VC++ Redistributable в зависимости от компилятора
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
-        if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "19.30")
-            # Visual Studio 2022
-            set(VC_REDIST_URL "https://aka.ms/vs/17/release/vc_redist.x64.exe")
-        elseif(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "19.20")
-            # Visual Studio 2019
-            set(VC_REDIST_URL "https://aka.ms/vs/16/release/vc_redist.x64.exe")
-        else
-            # Visual Studio 2017
-            set(VC_REDIST_URL "https://aka.ms/vs/15/release/vc_redist.x64.exe")
-        endif()
-        
-        # Проверяем наличие VC++ Redistributable и предлагаем установить
-        set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS "
-            ; Проверяем наличие VC++ Redistributable для VS 2015-2022
-            ReadRegStr \\$R0 HKLM \\\"SOFTWARE\\\\Microsoft\\\\VisualStudio\\\\14.0\\\\VC\\\\Runtimes\\\\x64\\\" \\\"Version\\\"
-            StrCmp \\$R0 \\\"\\\" 0 vcredist_installed
-            ReadRegStr \\$R0 HKLM \\\"SOFTWARE\\\\WOW6432Node\\\\Microsoft\\\\VisualStudio\\\\14.0\\\\VC\\\\Runtimes\\\\x64\\\" \\\"Version\\\"
-            StrCmp \\$R0 \\\"\\\" 0 vcredist_installed
-            
-            ; VC++ Redistributable не найден - предлагаем установить
-            MessageBox MB_YESNO|MB_ICONQUESTION \\\"Visual C++ Redistributable не найден. Приложение может не работать без него.\\\\n\\\\nОткрыть страницу загрузки в браузере?\\\" IDNO vcredist_skip
-            ExecShell \\\"open\\\" \\\"${VC_REDIST_URL}\\\"
-            MessageBox MB_OK \\\"Пожалуйста, установите Visual C++ Redistributable и затем запустите установщик снова.\\\"
-            Goto vcredist_done
-            
-            vcredist_skip:
-            MessageBox MB_OK|MB_ICONEXCLAMATION \\\"Внимание: Visual C++ Redistributable не установлен. Приложение может не работать.\\\"
-            Goto vcredist_done
-            
-            vcredist_installed:
-            ; VC++ Redistributable уже установлен - всё хорошо
-            
-            vcredist_done:
-        ")
-    endif()
-    
     # Install Qt dependencies automatically
     if(QT_VERSION_MAJOR EQUAL 6)
         find_program(WINDEPLOYQT_EXECUTABLE windeployqt HINTS ${Qt6_DIR}/../../../bin)
@@ -163,6 +100,4 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Windows")
             COMMENT "Deploying Qt dependencies..."
         )
     endif()
-    
-    include(CPack)
 endif()

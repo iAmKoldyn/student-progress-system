@@ -89,3 +89,9 @@ dir build_windows\Release\*.dll
 
 Должны быть видны все необходимые Qt DLL.
 
+
+
+
+
+
+

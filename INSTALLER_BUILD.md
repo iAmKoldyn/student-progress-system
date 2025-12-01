@@ -124,3 +124,9 @@ set(CPACK_GENERATOR "7Z")   # 7-Zip архив
 
 Затем запустите `cmake --build . --target package`
 
+
+
+
+
+
+
